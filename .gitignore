@@ -1,0 +1,28 @@
+# data: photos, reference images, results, answer keys
+/products*/
+/shelves/
+/answer_photos/
+/outputs*/
+unknown/
+crops/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.bmp
+*.csv
+answer_key_tool.html
+
+# models and caches
+/models/
+*.pt
+*.part
+*.pkl
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.vscode/
