@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Shelf answer key</title>
+<style>
+  body { font-family: Segoe UI, Tahoma, sans-serif; margin: 0; background: #f4f5f7; color: #222; }
+  header { position: sticky; top: 0; z-index: 5; background: #fff; border-bottom: 1px solid #ddd; padding: 10px 16px; }
+  header h1 { font-size: 18px; margin: 0 0 6px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid #bbb; background: #fff; border-radius: 6px; cursor: pointer; }
+  button.on { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  button.go { background: #1a7f37; color: #fff; border-color: #1a7f37; }
+  .help { font-size: 13px; color: #555; margin: 6px 0 0; line-height: 1.6; }
+  main { padding: 16px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; direction: ltr; }
+  .card { width: 190px; background: #fff; border: 2px solid #ddd; border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .card.ours { border-color: #1a7f37; }
+  .card.changed { border-color: #bf3989; background: #fff0f7; }
+  .card.unset { border-color: #d4a72c; background: #fff8c5; }
+  .card .pic { height: 170px; display: flex; align-items: center; justify-content: center; background: #eee; border-radius: 4px; cursor: zoom-in; }
+  .card img { max-height: 170px; max-width: 176px; }
+  .card .meta { font-size: 11px; color: #666; display: flex; justify-content: space-between; gap: 4px; }
+  .card .meta span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+  .card select { font-size: 12px; width: 100%; }
+  .card .row { display: flex; gap: 4px; }
+  .card .row button { flex: 1; font-size: 11px; padding: 3px; }
+  .overview img { max-width: 100%; border: 1px solid #ccc; }
+  details { margin: 12px 0; }
+  .missed { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-top: 16px; }
+  .missed .mrow { display: flex; gap: 8px; margin: 6px 0; direction: ltr; justify-content: flex-end; }
+  #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: none; align-items: center; justify-content: center; z-index: 9; }
+  #zoom img { max-height: 90vh; max-width: 90vw; image-rendering: auto; }
+  .stat { font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>إجابة نموذجية لصور الرفوف</h1>
+  <div class="bar" id="tabs"></div>
+  <div class="bar" style="margin-top:6px">
+    <span class="stat">اعرض:</span>
+    <button data-f="all" class="on">الكل</button>
+    <button data-f="unset">لسه محتاجة اختيار</button>
+    <button data-f="ours">اللي البرنامج قال إنها بتاعتنا</button>
+    <button data-f="other">اللي البرنامج قال OTHER</button>
+    <span style="flex:1"></span>
+    <span class="stat" id="progress"></span>
+    <button class="go" id="download">تنزيل answer_key.csv</button>
+  </div>
+  <p class="help">
+    كل كارت = بوكس واحد طلّعه البرنامج، ومكتوب عليه تخمينه. <b>لو صح سيبه.</b> لو غلط اختار الصح من القايمة، أو دوس "مش بتاعنا".
+    الكروت الصفرا البرنامج مكانش عارفها (UNKNOWN) ولازم تختارلها: اختار منتجاتنا منهم، وبعدها زرار تحت الصفحة يحط "مش بتاعنا" على الباقي مرة واحدة.
+    "بوكس غلط" = البوكس مش منتج واحد (نص علبة، علبتين، رف فاضي). عرض 2+1: كل علبة تتعد لوحدها.
+    في آخر كل صورة اكتب المنتجات بتاعتنا اللي البرنامج معملهاش بوكس خالص. الشغل بيتحفظ لوحده في المتصفح.
+  </p>
+</header>
+<main id="main"></main>
+<div id="zoom"><img alt=""></div>
+<script>
+const DATA = /*DATA*/null;
+const SPECIAL = [
+  ['OTHER', 'OTHER: مش بتاعنا (منافس / حاجة تانية)'],
+  ['OURS_NOT_LISTED', 'من ماركتنا بس مش في القايمة'],
+  ['BAD_BOX', 'بوكس غلط (مش منتج واحد)'],
+];
+const KEY = 'shelf_answer_key_v1';
+let state = JSON.parse(localStorage.getItem(KEY) || '{}');   // {photo: {truth: {id: label}, missed: [[product, n]]}}
+let photo = DATA.photos[0].name, filter = 'all';
+
+function ps(name) {
+  if (!state[name]) state[name] = { truth: {}, missed: [] };
+  return state[name];
+}
+function truthOf(name, b) {
+  const t = ps(name).truth[b.id];
+  if (t !== undefined) return t;
+  return b.pred === 'UNKNOWN' ? '' : b.pred;
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); progress(); }
+function isOurs(l) { return l && !['OTHER', 'UNKNOWN', 'OURS_NOT_LISTED', 'BAD_BOX', ''].includes(l); }
+
+function makeSelect(value, withBlank) {
+  const s = document.createElement('select');
+  const opts = (withBlank ? [['', '— اختار —']] : []).concat(SPECIAL, DATA.products.map(p => [p, p]));
+  for (const [v, t] of opts) {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o);
+  }
+  s.value = value;
+  return s;
+}
+
+function tabs() {
+  const el = document.getElementById('tabs'); el.textContent = '';
+  for (const p of DATA.photos) {
+    const b = document.createElement('button');
+    const left = p.boxes.filter(x => truthOf(p.name, x) === '').length;
+    b.textContent = p.name + (left ? ` (${left} محتاجة اختيار)` : ' ✓');
+    if (p.name === photo) b.className = 'on';
+    b.addEventListener('click', () => { photo = p.name; render(); window.scrollTo(0, 0); });
+    el.appendChild(b);
+  }
+}
+
+function progress() {
+  let left = 0, total = 0;
+  for (const p of DATA.photos) for (const b of p.boxes) { total++; if (truthOf(p.name, b) === '') left++; }
+  document.getElementById('progress').textContent = `${total - left} من ${total} بوكس جاهزين`;
+  tabs();
+}
+
+function card(p, b) {
+  const c = document.createElement('div');
+  const paint = () => {
+    const t = truthOf(p.name, b);
+    c.className = 'card' + (t === '' ? ' unset' : (t !== b.pred ? ' changed' : (isOurs(t) ? ' ours' : '')));
+  };
+  const pic = document.createElement('div'); pic.className = 'pic';
+  const img = document.createElement('img'); img.src = b.img; img.alt = '';
+  pic.appendChild(img);
+  pic.addEventListener('click', () => {
+    const z = document.getElementById('zoom'); z.querySelector('img').src = b.img; z.style.display = 'flex';
+  });
+  const meta = document.createElement('div'); meta.className = 'meta';
+  const a = document.createElement('span'); a.textContent = '#' + b.id;
+  const g = document.createElement('span'); g.textContent = 'guess: ' + b.pred;
+  meta.append(a, g);
+  const sel = makeSelect(truthOf(p.name, b), true);
+  sel.addEventListener('change', () => { ps(p.name).truth[b.id] = sel.value; save(); paint(); });
+  const row = document.createElement('div'); row.className = 'row';
+  const no = document.createElement('button'); no.textContent = 'مش بتاعنا';
+  no.addEventListener('click', () => { sel.value = 'OTHER'; sel.dispatchEvent(new Event('change')); });
+  const ok = document.createElement('button'); ok.textContent = 'التخمين صح';
+  ok.addEventListener('click', () => {
+    if (b.pred === 'UNKNOWN') return;
+    sel.value = b.pred; sel.dispatchEvent(new Event('change'));
+  });
+  row.append(no, ok);
+  c.append(pic, meta, sel, row);
+  paint();
+  return c;
+}
+
+function render() {
+  const p = DATA.photos.find(x => x.name === photo);
+  const m = document.getElementById('main'); m.textContent = '';
+  const h = document.createElement('h2'); h.textContent = 'صورة ' + p.name; m.appendChild(h);
+  const d = document.createElement('details'); d.className = 'overview';
+  const sm = document.createElement('summary'); sm.textContent = 'اعرض الصورة كاملة بأرقام البوكسات';
+  const oi = document.createElement('img'); oi.src = p.overview; oi.alt = '';
+  d.append(sm, oi); m.appendChild(d);
+  const grid = document.createElement('div'); grid.className = 'grid';
+  for (const b of p.boxes) {
+    const t = truthOf(p.name, b);
+    if (filter === 'unset' && t !== '') continue;
+    if (filter === 'ours' && !isOurs(b.pred)) continue;
+    if (filter === 'other' && b.pred !== 'OTHER') continue;
+    grid.appendChild(card(p, b));
+  }
+  m.appendChild(grid);
+  const bulk = document.createElement('button');
+  bulk.textContent = 'كل الكروت الصفرا الباقية في الصورة دي = مش بتاعنا';
+  bulk.style.marginTop = '12px';
+  bulk.addEventListener('click', () => {
+    const left = p.boxes.filter(b => truthOf(p.name, b) === '');
+    if (!left.length || !confirm(`هيتحط "مش بتاعنا" على ${left.length} كارت أصفر. اتأكد إنك اخترت منتجاتنا الأول. أكمل؟`)) return;
+    for (const b of left) ps(p.name).truth[b.id] = 'OTHER';
+    save(); render();
+  });
+  m.appendChild(bulk);
+
+  const ms = document.createElement('div'); ms.className = 'missed';
+  const mh = document.createElement('h3'); mh.textContent = 'منتجات بتاعتنا في الصورة دي البرنامج معملهاش بوكس خالص';
+  const mp = document.createElement('p'); mp.className = 'help';
+  mp.textContent = 'افتح "الصورة كاملة" فوق ودوّر على علب بتاعتنا مفيش عليها مربع أخضر. اكتب المنتج والعدد. لو مفيش، سيبها فاضية.';
+  ms.append(mh, mp);
+  const list = document.createElement('div'); ms.appendChild(list);
+  const drawMissed = () => {
+    list.textContent = '';
+    ps(p.name).missed.forEach((r, i) => {
+      const row = document.createElement('div'); row.className = 'mrow';
+      const s = makeSelect(r[0], true);
+      const n = document.createElement('input'); n.type = 'number'; n.min = 1; n.value = r[1]; n.style.width = '60px';
+      const del = document.createElement('button'); del.textContent = 'امسح';
+      s.addEventListener('change', () => { r[0] = s.value; save(); });
+      n.addEventListener('change', () => { r[1] = Math.max(1, parseInt(n.value || '1', 10)); save(); });
+      del.addEventListener('click', () => { ps(p.name).missed.splice(i, 1); save(); drawMissed(); });
+      row.append(s, n, del); list.appendChild(row);
+    });
+  };
+  drawMissed();
+  const add = document.createElement('button'); add.textContent = '+ منتج متفوّت';
+  add.addEventListener('click', () => { ps(p.name).missed.push(['', 1]); save(); drawMissed(); });
+  ms.appendChild(add);
+  m.appendChild(ms);
+  progress();
+}
+
+function csvCell(v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+document.getElementById('download').addEventListener('click', () => {
+  const lines = [['photo', 'type', 'id', 'x1', 'y1', 'x2', 'y2', 'predicted', 'truth', 'count']];
+  let left = 0;
+  for (const p of DATA.photos) {
+    for (const b of p.boxes) {
+      const t = truthOf(p.name, b); if (t === '') left++;
+      lines.push([p.name, 'box', b.id, ...b.box, b.pred, t, 1]);
+    }
+    for (const [prod, n] of ps(p.name).missed) if (prod) lines.push([p.name, 'missed', '', '', '', '', '', '', prod, n]);
+  }
+  if (left && !confirm(`لسه ${left} بوكس من غير اختيار. تنزّل الملف كده؟ (البوكسات دي مش هتتحسب)`)) return;
+  const blob = new Blob(['\ufeff' + lines.map(r => r.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'answer_key.csv';
+  document.body.appendChild(a); a.click(); a.remove();
+});
+for (const b of document.querySelectorAll('[data-f]')) {
+  b.addEventListener('click', () => {
+    filter = b.dataset.f;
+    for (const x of document.querySelectorAll('[data-f]')) x.classList.toggle('on', x === b);
+    render();
+  });
+}
+document.getElementById('zoom').addEventListener('click', e => { e.currentTarget.style.display = 'none'; });
+render();
+</script>
+</body>
+</html>
